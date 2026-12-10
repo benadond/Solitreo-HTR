@@ -1,0 +1,4 @@
+kraken==7.1.1
+torch>=2.4
+numpy
+pillow
