@@ -4,6 +4,8 @@ Reconnaissance d'écriture manuscrite pour le **solitreo**, l'écriture cursive 
 
 Le modèle lit une ligne de manuscrit en solitreo et donne directement le texte en **ladino translittéré**, en alphabet latin.
 
+> **Projet en cours de développement.** Le modèle continue d'être amélioré au fil des nouvelles lignes validées : les résultats, le code et l'organisation du dépôt peuvent encore évoluer.
+
 ## Sommaire
 
 1. [Contexte](#contexte)
