@@ -1,37 +1,47 @@
 # Solitreo-HTR
 
-Handwritten text recognition for **Solitreo**, the cursive Hebrew script used to write Judeo-Spanish (Ladino) until the mid-20th century.
+Reconnaissance d'écriture manuscrite pour le **solitreo**, l'écriture cursive hébraïque utilisée pour noter le judéo-espagnol (ladino) jusqu'au milieu du XXe siècle.
 
-Solitreo is now read by very few people, and no existing OCR or HTR engine supports it. Thousands of pages of community records from Thessaloniki (rabbinical court registers, civil certificates, censuses) therefore stay out of reach of automatic search. This project provides a line-level recognizer that reads Solitreo directly into **transliterated Ladino** in Latin script.
+Le modèle lit une ligne de manuscrit en solitreo et donne directement le texte en **ladino translittéré**, en alphabet latin.
 
-> **En français** — Reconnaissance d'écriture manuscrite pour le solitreo, l'écriture cursive du judéo-espagnol. Presque plus personne ne la lit et aucun OCR ne la prend en charge. Le modèle lit une ligne de manuscrit et donne directement le texte ladino translittéré.
+## Sommaire
 
-## Why it is hard
+1. [Contexte](#contexte)
+2. [Pourquoi c'est difficile](#pourquoi-cest-difficile)
+3. [Exemples](#exemples)
+4. [Fonctionnement](#fonctionnement)
+5. [Modèle](#modèle)
+6. [Données](#données)
+7. [Entraînement](#entraînement)
+8. [Modèle de langue](#modèle-de-langue)
+9. [Évaluation](#évaluation)
+10. [Installation](#installation)
+11. [Utilisation](#utilisation)
+12. [Organisation du dépôt](#organisation-du-dépôt)
+13. [Limites](#limites)
+14. [Pistes d'amélioration](#pistes-damélioration)
 
-- **Almost no data.** There is no public Solitreo dataset. Every training line had to be transcribed and checked by hand, or aligned automatically and filtered.
-- **Cursive, right-to-left script** with joined letters, many letters that look alike and frequent abbreviations (`n'` for *ben*, "son of").
-- **No fixed spelling.** Ladino was written phonetically; the same word appears in several forms, and the target is a Latin transliteration, not the Hebrew letters.
-- **Archive conditions.** Faded ink, watermarks, stamps, printed forms with handwritten fields, many different hands.
-- **Proper names and figures** carry the genealogical value but are the least predictable part of a line.
+## Contexte
 
-## Pipeline
+Le solitreo a été l'écriture manuscrite courante des communautés judéo-espagnoles de l'Empire ottoman et des Balkans. À Salonique (Thessalonique), il servait pour les registres du tribunal rabbinique, les certificats du Grand Rabbinat, la correspondance, les recensements et les écrits personnels.
 
-```mermaid
-flowchart LR
-    A[Line image<br/>96 px high] --> B[PP-OCRv6 small<br/>conv backbone + SVTR neck]
-    B --> C[Per-frame probabilities<br/>69 classes + CTC blank]
-    C --> D[Prefix beam search<br/>guided by 6-gram LM]
-    D --> E[Re-ranking<br/>8-gram LM + length bonus]
-    E --> F[Ladino text<br/>Latin script]
-```
+Aujourd'hui, presque plus personne ne sait le lire, et **aucun logiciel d'OCR ou de reconnaissance d'écriture ne le prend en charge**. Des milliers de pages d'archives restent donc impossibles à rechercher automatiquement, alors qu'elles contiennent des noms, des filiations, des dates et des adresses précieux pour l'histoire des familles.
 
-The network outputs Latin characters directly, so there is no intermediate Hebrew transcription. Right-to-left order is handled by storing labels reversed (Kraken convention) and flipping the decoded string.
+Ce projet fournit un premier outil de lecture automatique, entraîné à partir de lignes transcrites et vérifiées à la main.
 
-## Examples
+## Pourquoi c'est difficile
 
-All lines below are **held out**: they were never used for training. Output with the language model, compared with the hand-validated reading.
+- **Presque aucune donnée.** Il n'existe aucun jeu de données public de solitreo. Chaque ligne d'entraînement a dû être transcrite et vérifiée à la main, ou alignée automatiquement puis filtrée.
+- **Une écriture cursive de droite à gauche**, avec des lettres liées, beaucoup de lettres qui se ressemblent et des abréviations fréquentes, comme `n'` pour *ben* (« fils de »).
+- **Pas d'orthographe fixe.** Le ladino s'écrivait selon la prononciation : un même mot apparaît sous plusieurs formes. Le modèle doit en plus produire une translittération latine, et non les lettres hébraïques.
+- **L'état des archives** : encre pâlie, filigranes, tampons, formulaires imprimés remplis à la main, et une grande variété de mains.
+- **Les noms propres et les chiffres** sont la partie la plus utile pour la généalogie, mais aussi la moins prévisible d'une ligne.
 
-| Line | Model output | Validated reading |
+## Exemples
+
+Toutes les lignes ci-dessous ont été **tenues à l'écart de l'entraînement** : le modèle ne les avait jamais vues. La lecture du modèle, avec le modèle de langue, est comparée à la lecture validée à la main.
+
+| Ligne | Lecture du modèle | Lecture validée |
 |---|---|---|
 | ![](examples/letter_1936_line10.png) | la dechizyon ke vienesh de tomar no siendo del todo satisfazyente mos vimos en | la dezizyon ke vienesh de tomar no syendo del todo satisfazyente mos vimos en |
 | ![](examples/letter_1936_line22.png) | por la komision de los 5 | por la komisyon de los 5 |
@@ -40,147 +50,191 @@ All lines below are **held out**: they were never used for training. Output with
 | ![](examples/letter_1936_date.png) | Saloniko el 30 marso 36 | Saloniko el 20 Marso 1936 |
 | ![](examples/letter_1936_line15.png) | rev dikasionos ke son los siguentos | reivindikasyones ke son las sigyentes |
 
-Common phrasing is read well; proper names, rare words and figures are where most errors remain.
+Les tournures courantes sont bien lues. Les erreurs restantes portent surtout sur les noms propres, les mots rares et les chiffres.
 
-Try it:
+## Fonctionnement
 
-```text
-$ python read.py examples/*.png
-akto_1941_line01.png    Rikula ija de Avraam alto i de
-bet_din_line.png        Shelomo Yose dio
-...
+```mermaid
+flowchart LR
+    A[Image d'une ligne<br/>96 px de haut] --> B[Réseau PP-OCRv6 small<br/>convolutions + bloc SVTR]
+    B --> C[Probabilités par colonne<br/>69 caractères + blanc CTC]
+    C --> D[Recherche en faisceau<br/>guidée par un modèle de langue d'ordre 6]
+    D --> E[Reclassement<br/>modèle de langue d'ordre 8]
+    E --> F[Texte ladino<br/>en alphabet latin]
 ```
 
-## Model
+1. L'image de la ligne est convertie en niveaux de gris et ramenée à une hauteur de 96 pixels.
+2. Le réseau découpe la ligne en fines colonnes et donne, pour chacune, la probabilité de chaque caractère latin ou du « blanc » CTC (aucun caractère).
+3. Une recherche en faisceau construit les lectures les plus probables, en tenant compte à la fois de l'image et d'un modèle de langue ladino.
+4. Les meilleures lectures sont reclassées avec un second modèle de langue, qui regarde un contexte plus long, et la meilleure est retenue.
+5. Les abréviations courantes sont développées : `n'` devient `Ben`.
 
-| | |
+Le réseau produit directement des lettres latines : il n'y a pas d'étape intermédiaire en lettres hébraïques. Le sens de lecture de droite à gauche est géré en stockant les étiquettes à l'envers, selon la convention de Kraken, puis en retournant le texte obtenu.
+
+## Modèle
+
+| Élément | Détail |
 |---|---|
-| Framework | [Kraken](https://kraken.re) 7.1 (PyTorch) |
-| Architecture | PP-OCRv6, *small* variant: re-parameterised depthwise convolution blocks with squeeze-and-excitation, SVTR neck (local convolution + transformer block), linear CTC head |
-| Parameters | 3.05 M |
-| Input | grayscale line, height normalised to 96 px |
-| Output | 69 classes: Latin letters, digits, punctuation, plus the CTC blank |
-| Loss | CTC |
-| Hardware | single GTX 1660 (6 GB), WSL2 |
+| Cadre | [Kraken](https://kraken.re) 7.1, sur PyTorch |
+| Architecture | PP-OCRv6, variante *small* : blocs de convolutions en profondeur reparamétrées avec squeeze-and-excitation, puis un bloc SVTR (convolution locale et couche transformer), puis une couche linéaire de sortie CTC |
+| Paramètres | 3,05 millions |
+| Entrée | ligne en niveaux de gris, hauteur ramenée à 96 pixels |
+| Sortie | 69 classes : lettres latines, chiffres, ponctuation, plus le blanc CTC |
+| Fonction de coût | CTC (Connectionist Temporal Classification) |
+| Matériel | une carte GTX 1660 (6 Go), sous WSL2 |
 
-## Data
+La fonction de coût CTC permet d'apprendre à partir de lignes entières, sans avoir à indiquer la position de chaque lettre dans l'image.
 
-| Set | Lines | Origin |
+## Données
+
+| Ensemble | Lignes | Provenance |
 |---|---|---|
-| Base corpus | ~5,500 (after quarantine) | hand-transcribed lines: rabbinical court acts (Thessaloniki, 1919), marriage records, census margins, other community documents |
-| Sa'adi Besalel a-Levi memoir | 2,931 kept of 4,928 | **aligned automatically**: page transcription matched to segmented lines with a CTC dynamic-programming alignment, then filtered (length mismatch, short lines, notes, Hebrew passages) |
-| Gran Rabinato certificates ("Akto", 1941) | 124 | hand-validated, spelling normalised against a 56k-word Ladino dictionary |
-| Figures and dates | dedicated batch | ages, days and years, which the base corpus covered poorly |
+| Corpus de base | environ 5 500, après mise en quarantaine | lignes transcrites à la main : actes du tribunal rabbinique de Salonique (1919), actes de mariage, marges d'un recensement, autres documents communautaires |
+| Mémoires de Sa'adi Besalel a-Levi | 2 931 gardées sur 4 928 | **alignées automatiquement** : la transcription de chaque page est répartie sur les lignes découpées par un alignement CTC en programmation dynamique, puis filtrée (écart de longueur, lignes trop courtes, notes, passages en hébreu) |
+| Certificats du Grand Rabbinat (« Akto », 1941) | 124 | validées à la main, orthographe harmonisée à l'aide d'un dictionnaire ladino de 56 000 mots |
+| Chiffres et dates | lot dédié | âges, jours et années, peu présents dans le corpus de base |
 
-Held-out test sets (never in training, never in the language model): 436 historical lines, 11 JCT archive lines, census lines, held-out Sa'adi folios, and 11 lines from two complete unseen Akto certificates.
+Chaque nouvelle ligne est découpée deux fois (coupe serrée et coupe large), et chaque coupe est complétée par trois copies augmentées.
 
-## Training
+Jeux de test, jamais utilisés pour l'entraînement ni pour le modèle de langue :
+- 436 lignes d'actes historiques ;
+- 11 lignes des archives JCT ;
+- des lignes de recensement ;
+- des folios des mémoires de Sa'adi mis de côté ;
+- 11 lignes tirées de deux certificats Akto complets, jamais vus.
 
-Fine-tuning in successive rounds, each round starting from the previous best model:
+Les images d'archives ayant servi à l'entraînement ne sont pas publiées dans ce dépôt.
 
-- learning rate 2e-5, 2 epochs, batch size 4, BatchNorm kept in eval mode;
-- each new line is added with **2 crops** (tight and wide) and **3 augmented copies**;
-- **replay of every earlier set** in each round (1,500 base-corpus lines, 1,500 Sa'adi lines, the figures batch, earlier acts), to avoid catastrophic forgetting;
-- a candidate replaces the model in service only if it improves the held-out sets without degrading the others.
+## Entraînement
 
-### Language model
+Le modèle est affiné par étapes successives. Chaque étape part du meilleur modèle précédent :
 
-Two character n-gram models (order 6 for the beam search, order 8 for re-ranking), with interpolated back-off smoothing, trained on `data/language_corpus.txt`:
+- taux d'apprentissage de 2e-5, 2 époques, lots de 4 lignes ;
+- normalisation par lots (BatchNorm) figée, pour ne pas dérégler le réseau avec de si petits lots ;
+- **rejeu de tous les ensembles précédents** à chaque étape (1 500 lignes du corpus de base, 1 500 lignes de Sa'adi, le lot de chiffres et les actes déjà appris), pour éviter que le modèle oublie ce qu'il savait ;
+- un nouveau modèle ne remplace l'ancien que s'il progresse sur les jeux de test sans régresser sur les autres.
 
-- all validated transcriptions (excluding every test line);
-- the Sa'adi text, weighted ×3, and the Akto lines, weighted ×6;
-- 4,542 template sentences built from local first names, family names, trades and streets, so that names are spelled plausibly.
+## Modèle de langue
 
-Decoding: beam of 40, 10 best characters per frame; score = acoustic + 0.60 × LM + 0.20 × length during search, then acoustic + 0.65 × LM + 0.50 × length for the final choice.
+Le modèle de langue aide à choisir entre des lectures proches. Il est fait de deux modèles de caractères (n-grammes) : l'un d'ordre 6 pour la recherche, l'autre d'ordre 8 pour le choix final. Leurs probabilités sont lissées par repli sur les contextes plus courts.
 
-## Evaluation
+Ils sont appris sur `data/language_corpus.txt`, qui contient :
+- toutes les transcriptions validées, sauf les lignes de test ;
+- le texte de Sa'adi, compté 3 fois, et les lignes Akto, comptées 6 fois ;
+- 4 542 phrases types construites avec des prénoms, des noms de famille, des métiers et des rues de Salonique, pour que les noms soient écrits de façon plausible.
 
-Metric: **character accuracy = 1 − CER** (edit distance divided by the length of the reference), computed on held-out lines only. Scores on training lines are never reported, as they say nothing about generalisation.
+Réglages du décodage :
+- faisceau de 40 hypothèses, avec les 10 caractères les plus probables par colonne ;
+- pendant la recherche : score = image + 0,60 × langue + 0,20 × longueur ;
+- pour le choix final : score = image + 0,65 × langue + 0,50 × longueur.
 
-| Test set | Accuracy |
+## Évaluation
+
+La mesure utilisée est la **précision par caractère**, égale à 1 − CER : le nombre de corrections nécessaires (distance d'édition), divisé par la longueur de la lecture validée, donne le taux d'erreur. Elle est calculée uniquement sur des lignes tenues à l'écart. Les scores sur les lignes d'entraînement ne sont jamais donnés, car ils ne disent rien de la capacité à lire de nouveaux documents.
+
+| Jeu de test | Précision |
 |---|---|
-| New Gran Rabinato certificates (never seen), model only | 80.9 % |
-| Same, with language model | **86.7 %** |
-| Historical rabbinical court lines | 88.4 % |
-| JCT archive lines | 85.8 % |
-| Census lines | 83.8 % |
-| Sa'adi Besalel a-Levi memoir (held-out folios) | 91.5 % |
+| Nouveaux certificats du Grand Rabbinat (jamais vus), réseau seul | 80,9 % |
+| Mêmes certificats, avec le modèle de langue | **86,7 %** |
+| Actes historiques du tribunal rabbinique | 88,4 % |
+| Lignes des archives JCT | 85,8 % |
+| Lignes de recensement | 83,8 % |
+| Mémoires de Sa'adi Besalel a-Levi (folios mis de côté) | 91,5 % |
 
-On the unseen certificates, the model went from 75.6 % to 80.9 % with fine-tuning, and to 86.7 % once the language model included the validated lines.
+Sur les certificats jamais vus, la précision est passée de 75,6 % à 80,9 % grâce à l'affinage, puis à 86,7 % une fois les lignes validées ajoutées au modèle de langue.
 
-### Dataset audit
+### Audit des données
 
-An audit of the training setup changed how results were measured:
+Un audit de la méthode d'entraînement a changé la façon de mesurer les résultats :
+- le jeu de validation avait été tiré **du jeu d'entraînement**, son score ne voulait donc rien dire. Il a été remplacé par des documents jamais vus ;
+- **65 paires erronées** (mauvaise coupe ou mauvais texte) ont été mises en quarantaine ;
+- un jeu d'évaluation faisait aussi partie des données de rejeu : il a été écarté des mesures ;
+- le taux d'apprentissage d'origine (5e-6) était trop faible : les poids ne bougeaient presque pas.
 
-- the validation split had been drawn **from the training set**, so its score was meaningless; it was replaced by documents never seen in training;
-- **65 mislabeled pairs** (wrong crop or wrong text) were quarantined;
-- one evaluation set was also part of the replay data and was dropped as a judge;
-- the original learning rate (5e-6) was too low: the weights barely moved.
+### Ce qui n'a pas marché
 
-### What did not work
-
-| Attempt | Result |
+| Essai | Résultat |
 |---|---|
-| Fine-tuning without replaying *all* earlier sets | Sa'adi −2.2 pts, unseen act −2.6 pts (forgetting) |
-| Adding 1,073 census cells | no gain; unseen act −3 pts, JCT −1 pt |
-| Interpolating old and new weights (15–50 %) | never better than the full fine-tune |
-| One epoch on two new acts with small replay | gains only on the training-like set |
+| Affinage sans rejouer *tous* les ensembles précédents | Sa'adi −2,2 points, acte jamais vu −2,6 points : le modèle oublie |
+| Ajout de 1 073 cases de recensement | aucun gain, acte jamais vu −3 points, JCT −1 point |
+| Moyenne pondérée des anciens et des nouveaux poids (15 à 50 %) | jamais meilleure que l'affinage complet |
+| Une seule époque sur deux nouveaux actes, avec peu de rejeu | gain seulement sur des lignes proches de l'entraînement |
 
-Main lesson: in this low-resource setting, **adding validated lines to the language model gave as much as re-training the network**, at no training cost.
+Leçon principale : avec si peu de données, **ajouter les lignes validées au modèle de langue rapporte autant que réentraîner le réseau**, sans aucun coût d'entraînement.
 
 ## Installation
 
-Linux or WSL2, Python 3.11.
+Sous Linux ou WSL2, avec Python 3.11 :
 
 ```bash
+git clone https://github.com/benadond/Solitreo-HTR.git
+cd Solitreo-HTR
 python3.11 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 ```
 
-A CUDA GPU is used automatically when available; CPU works too.
+Une carte graphique CUDA est utilisée automatiquement si elle est disponible. Le modèle fonctionne aussi sur processeur, plus lentement.
 
-## Usage
+## Utilisation
 
-Input images must be **single lines**, cropped and roughly horizontal (segmentation is not included).
+Les images doivent contenir **une seule ligne**, découpée et à peu près horizontale. Le découpage d'une page en lignes n'est pas inclus.
+
+En ligne de commande :
 
 ```bash
-python read.py line.png                 # with language model (recommended)
-python read.py lines/*.png              # several lines, one per output row
-python read.py line.png --no-lm         # plain CTC beam search
-python read.py line.png --raw           # keep abbreviations (n' instead of Ben)
+python read.py ligne.png                 # avec le modèle de langue (recommandé)
+python read.py lignes/*.png              # plusieurs lignes, une par ligne de sortie
+python read.py ligne.png --no-lm         # sans modèle de langue
+python read.py ligne.png --raw           # garde les abréviations (n' au lieu de Ben)
+python read.py ligne.png --cpu           # force le processeur
 ```
 
-From Python:
+Pour essayer sur les exemples fournis :
+
+```bash
+python read.py examples/*.png
+```
+
+En Python :
 
 ```python
 from solitreo import SolitreoReader
 
-reader = SolitreoReader()
-print(reader.read('line.png'))
+lecteur = SolitreoReader()
+print(lecteur.read("ligne.png"))
 ```
 
-## Repository layout
+Le modèle n'est chargé qu'une fois : on peut ensuite appeler `read()` sur autant de lignes que nécessaire.
+
+## Organisation du dépôt
 
 ```text
-read.py                     command-line entry point
-solitreo/reader.py          model loading and line transcription
-solitreo/decoder.py         CTC prefix beam search and character alignment
-solitreo/language_model.py  character n-gram models and guided decoding
-models/solitreo.safetensors recognition weights (Kraken)
-data/language_corpus.txt    Ladino text for the language model (stored reversed, Kraken label order)
+read.py                       commande de lecture
+solitreo/reader.py            chargement du modèle et lecture d'une ligne
+solitreo/decoder.py           recherche en faisceau CTC et alignement des caractères
+solitreo/language_model.py    modèles de langue et décodage guidé
+models/solitreo.safetensors   poids du modèle (Kraken)
+data/language_corpus.txt      texte ladino du modèle de langue (stocké à l'envers, convention Kraken)
+examples/                     lignes d'exemple
 ```
 
-## Limitations
+## Limites
 
-- Lines must be cropped beforehand; page segmentation is not included (Kraken's `blla` segmenter can be used).
-- Accuracy drops on faded scans and very irregular hands.
-- Proper names, rare words and figures carry most of the remaining errors. Output is a reading aid: always check names, dates and numbers against the image.
-- The training images come from historical archives and are not distributed here.
+- Les lignes doivent être découpées à l'avance. Pour des pages entières, le découpeur `blla` de Kraken peut servir.
+- La précision baisse sur les scans très pâlis et les écritures très irrégulières.
+- Les noms propres, les mots rares et les chiffres concentrent la plupart des erreurs. Le résultat est une aide à la lecture : il faut toujours vérifier les noms, les dates et les nombres sur l'image.
 
-## Author
+## Pistes d'amélioration
 
-David Benadon. Personal project, built to read Thessaloniki community archives for family history research.
+- Ajouter un découpage automatique des pages en lignes, adapté aux registres de Salonique.
+- Agrandir le jeu de lignes validées, en priorité avec de nouvelles mains et des documents de types variés.
+- Lire chaque ligne avec plusieurs découpes et combiner les résultats par vote.
+- Contraindre la lecture des noms propres avec des listes de prénoms et de patronymes attestés à Salonique.
 
-## License
+## Licence
 
-Code under the MIT License (see `LICENSE`).
+Code sous licence MIT (voir `LICENSE`).
+
+## Auteur
+
+David Benadon
